@@ -1,0 +1,321 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>WASM 视频转图片</title>
+  <style>
+    body {
+      font-family: Arial, sans-serif;
+      max-width: 800px;
+      margin: 0 auto;
+      padding: 20px;
+    }
+
+    .container {
+      border: 1px solid #ddd;
+      border-radius: 8px;
+      padding: 20px;
+      margin: 20px 0;
+    }
+
+    button {
+      background-color: #007bff;
+      color: white;
+      border: none;
+      padding: 10px 20px;
+      border-radius: 4px;
+      cursor: pointer;
+      margin: 5px;
+    }
+
+    button:hover {
+      background-color: #0056b3;
+    }
+
+    input[type="file"] {
+      margin: 10px 0;
+    }
+
+    #output {
+      margin-top: 20px;
+      padding: 10px;
+      background-color: #f8f9fa;
+      border-radius: 4px;
+    }
+  </style>
+</head>
+
+<body>
+  <h1>WASM 视频转图片工具</h1>
+
+  <div class="container">
+    <h2>测试 WASM 模块</h2>
+    <button id="test-greet">测试问候函数</button>
+    <div id="greet-output"></div>
+  </div>
+
+  <div class="container">
+    <h2>视频文件处理 - 方法对比</h2>
+    <input type="file" id="video-input" accept="video/*">
+    <div style="margin: 15px 0;">
+      <button id="extract-frame-wasm" disabled>WASM 提取第一帧</button>
+      <button id="extract-frame-js" disabled>原生JS 提取第一帧</button>
+      <button id="extract-frame-both" disabled>两种方法对比</button>
+    </div>
+    <div id="output"></div>
+  </div>
+
+  <script type="module">
+    import init, { greet, process_video_file } from './pkg/wasm_video2img.js';
+
+    async function run() {
+      // 初始化 WASM 模块
+      await init();
+      console.log('WASM 模块已加载');
+
+      // 测试问候函数
+      document.getElementById('test-greet').addEventListener('click', () => {
+        const result = greet('开发者');
+        document.getElementById('greet-output').innerHTML = `<p>${result}</p>`;
+      });
+
+      // 原生JavaScript视频帧提取函数
+      function extractFrameWithJS(file) {
+        return new Promise((resolve, reject) => {
+          const video = document.createElement('video');
+          const canvas = document.createElement('canvas');
+          const ctx = canvas.getContext('2d');
+
+          video.addEventListener('loadedmetadata', () => {
+            // 设置canvas尺寸为视频尺寸
+            canvas.width = video.videoWidth;
+            canvas.height = video.videoHeight;
+
+            // 跳转到第一帧
+            video.currentTime = 0;
+          });
+
+          video.addEventListener('seeked', () => {
+            try {
+              // 将视频帧绘制到canvas
+              ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+
+              // 将canvas转换为blob
+              canvas.toBlob((blob) => {
+                if (blob) {
+                  resolve(blob);
+                } else {
+                  reject(new Error('无法生成图片blob'));
+                }
+              }, 'image/png');
+            } catch (error) {
+              reject(error);
+            }
+          });
+
+          video.addEventListener('error', (e) => {
+            reject(new Error('视频加载失败: ' + e.message));
+          });
+
+          // 设置视频源
+          video.src = URL.createObjectURL(file);
+          video.load();
+        });
+      }
+
+      // 视频文件处理
+      const videoInput = document.getElementById('video-input');
+      const wasmButton = document.getElementById('extract-frame-wasm');
+      const jsButton = document.getElementById('extract-frame-js');
+      const bothButton = document.getElementById('extract-frame-both');
+      const output = document.getElementById('output');
+
+      videoInput.addEventListener('change', (e) => {
+        if (e.target.files.length > 0) {
+          wasmButton.disabled = false;
+          jsButton.disabled = false;
+          bothButton.disabled = false;
+        }
+      });
+
+      // WASM方法
+      wasmButton.addEventListener('click', async () => {
+        const file = videoInput.files[0];
+        if (!file) return;
+
+        const startTime = performance.now();
+        output.innerHTML = '<p>正在使用WASM处理视频文件...</p>';
+
+        try {
+          const frameData = await process_video_file(file);
+          const endTime = performance.now();
+          const processingTime = endTime - startTime;
+
+          const blob = new Blob([frameData], { type: 'image/png' });
+          const url = URL.createObjectURL(blob);
+
+          output.innerHTML = `
+            <h3>WASM方法结果</h3>
+            <p>视频文件: ${file.name}</p>
+            <p>文件大小: ${(file.size / 1024 / 1024).toFixed(2)} MB</p>
+            <p>提取结果: 成功提取第一帧</p>
+            <p>帧数据大小: ${(frameData.length / 1024).toFixed(2)} KB</p>
+            <p style="color: #28a745; font-weight: bold;">WASM处理耗时: ${processingTime.toFixed(2)} 毫秒</p>
+            <a href="${url}" download="frame-wasm.png" style="display: inline-block; margin-top: 10px; padding: 8px 16px; background-color: #28a745; color: white; text-decoration: none; border-radius: 4px;">下载WASM提取的帧</a>
+            <img src="${url}" alt="WASM提取的帧" style="width: 100%; height: auto; margin-top: 10px;">
+          `;
+        } catch (error) {
+          const endTime = performance.now();
+          const processingTime = endTime - startTime;
+          output.innerHTML = `
+            <h3>WASM方法结果</h3>
+            <p style="color: red;">处理失败: ${error}</p>
+            <p style="color: #ffc107;">处理耗时: ${processingTime.toFixed(2)} 毫秒</p>
+          `;
+          console.error('WASM处理视频文件时出错:', error);
+        }
+      });
+
+      // 原生JS方法
+      jsButton.addEventListener('click', async () => {
+        const file = videoInput.files[0];
+        if (!file) return;
+
+        const startTime = performance.now();
+        output.innerHTML = '<p>正在使用原生JavaScript处理视频文件...</p>';
+
+        try {
+          const blob = await extractFrameWithJS(file);
+          const endTime = performance.now();
+          const processingTime = endTime - startTime;
+
+          const url = URL.createObjectURL(blob);
+
+          output.innerHTML = `
+            <h3>原生JavaScript方法结果</h3>
+            <p>视频文件: ${file.name}</p>
+            <p>文件大小: ${(file.size / 1024 / 1024).toFixed(2)} MB</p>
+            <p>提取结果: 成功提取第一帧</p>
+            <p>帧数据大小: ${(blob.size / 1024).toFixed(2)} KB</p>
+            <p style="color: #007bff; font-weight: bold;">原生JS处理耗时: ${processingTime.toFixed(2)} 毫秒</p>
+            <a href="${url}" download="frame-js.png" style="display: inline-block; margin-top: 10px; padding: 8px 16px; background-color: #007bff; color: white; text-decoration: none; border-radius: 4px;">下载原生JS提取的帧</a>
+            <img src="${url}" alt="原生JS提取的帧" style="width: 100%; height: auto; margin-top: 10px;">
+          `;
+        } catch (error) {
+          const endTime = performance.now();
+          const processingTime = endTime - startTime;
+          output.innerHTML = `
+            <h3>原生JavaScript方法结果</h3>
+            <p style="color: red;">处理失败: ${error}</p>
+            <p style="color: #ffc107;">处理耗时: ${processingTime.toFixed(2)} 毫秒</p>
+          `;
+          console.error('原生JS处理视频文件时出错:', error);
+        }
+      });
+
+      // 两种方法对比
+      bothButton.addEventListener('click', async () => {
+        const file = videoInput.files[0];
+        if (!file) return;
+
+        output.innerHTML = '<p>正在使用两种方法处理视频文件进行对比...</p>';
+
+        const results = {
+          wasm: { success: false, time: 0, size: 0, error: null },
+          js: { success: false, time: 0, size: 0, error: null }
+        };
+
+        // 测试WASM方法
+        try {
+          const wasmStartTime = performance.now();
+          const wasmFrameData = await process_video_file(file);
+          const wasmEndTime = performance.now();
+
+          results.wasm = {
+            success: true,
+            time: wasmEndTime - wasmStartTime,
+            size: wasmFrameData.length,
+            data: wasmFrameData
+          };
+        } catch (error) {
+          results.wasm.error = error.message;
+        }
+
+        // 测试原生JS方法
+        try {
+          const jsStartTime = performance.now();
+          const jsBlob = await extractFrameWithJS(file);
+          const jsEndTime = performance.now();
+
+          results.js = {
+            success: true,
+            time: jsEndTime - jsStartTime,
+            size: jsBlob.size,
+            blob: jsBlob
+          };
+        } catch (error) {
+          results.js.error = error.message;
+        }
+
+        // 显示对比结果
+        let html = '<h3>方法对比结果</h3>';
+        html += `<p>视频文件: ${file.name} (${(file.size / 1024 / 1024).toFixed(2)} MB)</p>`;
+
+        html += '<div style="display: flex; gap: 20px; margin: 20px 0;">';
+
+        // WASM结果
+        html += '<div style="flex: 1; border: 1px solid #ddd; padding: 15px; border-radius: 8px;">';
+        html += '<h4 style="color: #28a745;">WASM方法</h4>';
+        if (results.wasm.success) {
+          const wasmUrl = URL.createObjectURL(new Blob([results.wasm.data], { type: 'image/png' }));
+          html += `<p>✅ 成功</p>`;
+          html += `<p>耗时: <strong style="color: #28a745;">${results.wasm.time.toFixed(2)} 毫秒</strong></p>`;
+          html += `<p>帧大小: ${(results.wasm.size / 1024).toFixed(2)} KB</p>`;
+          html += `<a href="${wasmUrl}" download="frame-wasm.png" style="display: inline-block; margin: 10px 0; padding: 8px 16px; background-color: #28a745; color: white; text-decoration: none; border-radius: 4px;">下载WASM帧</a>`;
+          html += `<img src="${wasmUrl}" alt="WASM帧" style="width: 100%; height: auto;">`;
+        } else {
+          html += `<p>❌ 失败: ${results.wasm.error}</p>`;
+        }
+        html += '</div>';
+
+        // 原生JS结果
+        html += '<div style="flex: 1; border: 1px solid #ddd; padding: 15px; border-radius: 8px;">';
+        html += '<h4 style="color: #007bff;">原生JavaScript方法</h4>';
+        if (results.js.success) {
+          const jsUrl = URL.createObjectURL(results.js.blob);
+          html += `<p>✅ 成功</p>`;
+          html += `<p>耗时: <strong style="color: #007bff;">${results.js.time.toFixed(2)} 毫秒</strong></p>`;
+          html += `<p>帧大小: ${(results.js.size / 1024).toFixed(2)} KB</p>`;
+          html += `<a href="${jsUrl}" download="frame-js.png" style="display: inline-block; margin: 10px 0; padding: 8px 16px; background-color: #007bff; color: white; text-decoration: none; border-radius: 4px;">下载JS帧</a>`;
+          html += `<img src="${jsUrl}" alt="JS帧" style="width: 100%; height: auto;">`;
+        } else {
+          html += `<p>❌ 失败: ${results.js.error}</p>`;
+        }
+        html += '</div>';
+
+        html += '</div>';
+
+        // 性能对比
+        if (results.wasm.success && results.js.success) {
+          const faster = results.wasm.time < results.js.time ? 'WASM' : '原生JavaScript';
+          const speedDiff = Math.abs(results.wasm.time - results.js.time);
+          const percentDiff = ((Math.max(results.wasm.time, results.js.time) - Math.min(results.wasm.time, results.js.time)) / Math.min(results.wasm.time, results.js.time) * 100).toFixed(1);
+
+          html += '<div style="background-color: #f8f9fa; padding: 15px; border-radius: 8px; margin-top: 20px;">';
+          html += '<h4>性能对比</h4>';
+          html += `<p><strong>${faster}</strong> 方法更快，快了 ${speedDiff.toFixed(2)} 毫秒 (${percentDiff}%)</p>`;
+          html += `<p>WASM: ${results.wasm.time.toFixed(2)}ms | 原生JS: ${results.js.time.toFixed(2)}ms</p>`;
+          html += '</div>';
+        }
+
+        output.innerHTML = html;
+      });
+    }
+
+    run();
+  </script>
+</body>
+
+</html>

@@ -1,0 +1,15 @@
+[target.wasm32-unknown-unknown]
+rustflags = [
+    "-C", "link-arg=--export-table",
+    "-C", "link-arg=--export-memory",
+    "-C", "link-arg=--initial-memory=16777216",  # 16MB 初始内存
+    "-C", "link-arg=--max-memory=268435456",     # 256MB 最大内存
+    "-C", "link-arg=--strip-debug"
+]
+
+[build]
+target = "wasm32-unknown-unknown"
+
+[env]
+# 优化环境变量
+RUSTFLAGS = "-C opt-level=z -C lto=fat -C codegen-units=1 -C panic=abort"
